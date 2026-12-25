@@ -33,16 +33,14 @@
   <ItemGroup>
     <ProjectReference Include="..\TrueSize.Core\TrueSize.Core.csproj" />
     <!-- Build order only: the helper is copied next to the app below. -->
-    <ProjectReference Include="..\TrueSize.ScanHelper\TrueSize.ScanHelper.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="..\TrueSize.ScanHelper\TrueSize.ScanHelper.csproj" ReferenceOutputAssembly="false" OutputItemType="ScanHelperAssembly" Private="false" />
   </ItemGroup>
 
   <!-- Ship TrueSize.ScanHelper next to the app (framework-dependent build; publish uses the NativeAOT build instead). -->
   <Target Name="CopyScanHelper" AfterTargets="Build">
-    <PropertyGroup>
-      <ScanHelperOut>..\TrueSize.ScanHelper\bin\$(Configuration)\net10.0-windows\</ScanHelperOut>
-    </PropertyGroup>
     <ItemGroup>
-      <ScanHelperFiles Include="$(ScanHelperOut)TrueSize.ScanHelper.exe;$(ScanHelperOut)TrueSize.ScanHelper.dll;$(ScanHelperOut)TrueSize.ScanHelper.runtimeconfig.json;$(ScanHelperOut)TrueSize.ScanHelper.deps.json" />
+      <!-- OutputItemType yields the path this build really wrote to (it depends on Platform and Configuration). -->
+      <ScanHelperFiles Include="@(ScanHelperAssembly->'%(RootDir)%(Directory)%(Filename).exe');@(ScanHelperAssembly->'%(RootDir)%(Directory)%(Filename).dll');@(ScanHelperAssembly->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(ScanHelperAssembly->'%(RootDir)%(Directory)%(Filename).deps.json')" />
     </ItemGroup>
     <Copy SourceFiles="@(ScanHelperFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>

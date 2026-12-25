@@ -39,18 +39,9 @@ public sealed class NtfsMftScanner : IVolumeScanner
         using var mft = MftVolume.Open(volume.Root);
         var openTime = phase.Elapsed;
         var table = new MftTable(mft.RecordCount);
-        long lastReported = 0;
-        mft.ReadAllRecords(
-            (number, record) =>
-            {
-                table.Add(number, record);
-                if (number - lastReported >= 65536)
-                {
-                    progress.Add(number - lastReported, 0, 0);
-                    lastReported = number;
-                }
-            },
-            cancellationToken);
+
+        // No progress here: MFT records of the whole volume are not files of the scanned tree (BuildTree counts those).
+        mft.ReadAllRecords(table.Add, cancellationToken);
         var readTime = phase.Elapsed - openTime;
 
         foreach (var (record, _) in table.InvalidRecords)

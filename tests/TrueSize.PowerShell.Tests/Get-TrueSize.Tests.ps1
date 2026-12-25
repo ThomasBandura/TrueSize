@@ -83,6 +83,25 @@ Describe 'Get-TrueSize output shape' {
         $items = @(Get-Item $root | Get-TrueSize -Depth 0 -WarningAction SilentlyContinue)
         $items[0].FullName | Should -Be $root
     }
+
+    It 'takes existing names with brackets literally (issue #5)' {
+        $special = "$root\small\[2024] Fotos"
+        [IO.Directory]::CreateDirectory($special) | Out-Null
+        try {
+            [IO.File]::WriteAllBytes("$special\a.bin", [byte[]]::new(20KB))
+            (Get-TrueSize $special -Depth 0 -WarningAction SilentlyContinue).FullName | Should -Be $special
+            (Get-ChildItem "$root\small" -Directory | Get-TrueSize -Depth 0 -WarningAction SilentlyContinue).FullName | Should -Be $special
+            Push-Location -LiteralPath $special
+            try { (Get-TrueSize -Depth 0 -WarningAction SilentlyContinue).Files | Should -Be 1 } finally { Pop-Location }
+        }
+        finally {
+            [IO.Directory]::Delete($special, $true)
+        }
+    }
+
+    It 'still resolves wildcards that match one directory' {
+        (Get-TrueSize "$root\sma*" -Depth 0 -WarningAction SilentlyContinue).FullName | Should -Be "$root\small"
+    }
 }
 
 Describe 'Get-TrueSize semantics' {

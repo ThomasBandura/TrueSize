@@ -77,6 +77,19 @@ public sealed class NtfsMftScannerTests(MftVolumeFixture fixture, ITestOutputHel
         Assert.Empty(mft.Errors);
     }
 
+    /// <summary>Issue #9: MFT records outside the scanned folder must not be reported as files.</summary>
+    [ElevatedFact]
+    public void Progress_CountsOnlyTheScannedTree()
+    {
+        var progress = new ScanProgress();
+        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet");
+        if (!Directory.Exists(path)) return;
+
+        var tree = new NtfsMftScanner().Scan(path, new ScanOptions(), progress).Tree;
+        Assert.Equal(tree.GetFileCount(ScanTree.Root), progress.Files);
+        Assert.Equal(tree.GetDirectoryCount(ScanTree.Root), progress.Directories);
+    }
+
     [ElevatedFact]
     public void WholeVolume_MatchesReference_NodeByNode()
     {

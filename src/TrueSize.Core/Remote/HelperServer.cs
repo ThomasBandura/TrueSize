@@ -70,7 +70,16 @@ public static class HelperServer
                 return ExitUnauthorizedClient;
             }
 
-            return Serve(pipe, idle);
+            try
+            {
+                return Serve(pipe, idle);
+            }
+            catch (IOException)
+            {
+                // The client disconnected while a message was being written (e.g. the app was closed during a scan).
+                // Scan errors never get here (HandleScan reports them); returning ends the process and with it the scan.
+                return ExitOk;
+            }
         }
     }
 
@@ -232,6 +241,12 @@ public static class HelperServer
         return listener;
     }
 
+    /// <summary>True for a drive-letter path on a local fixed drive; false for UNC, device, network and removable paths.</summary>
+    internal static bool IsOnFixedDrive(string fullPath) =>
+        !fullPath.StartsWith(@"\\", StringComparison.Ordinal) &&
+        Path.GetPathRoot(fullPath) is { Length: > 0 } root &&
+        new DriveInfo(root).DriveType == DriveType.Fixed;
+
     /// <summary>Only fully qualified directories on local fixed drives (no UNC, device or relative paths).</summary>
     internal static string ValidatePath(string path)
     {
@@ -242,10 +257,9 @@ public static class HelperServer
         }
 
         string full = Path.GetFullPath(path);
-        var drive = new DriveInfo(Path.GetPathRoot(full)!);
-        if (drive.DriveType != DriveType.Fixed)
+        if (!IsOnFixedDrive(full))
         {
-            throw new ArgumentException($"Rejected path '{path}': drive type {drive.DriveType} is not a local fixed drive.");
+            throw new ArgumentException($"Rejected path '{path}': not on a local fixed drive.");
         }
 
         if (!Directory.Exists(full))

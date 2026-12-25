@@ -33,8 +33,9 @@ public sealed class DirectoryScanner : IVolumeScanner
             Privileges.TryEnableBackupPrivilege();
         }
         var run = new Run(options, progress ?? new ScanProgress(), cancellationToken);
-        int rootNode = run.Builder.AddRoot(root, default);
-        run.Execute(new WorkItem(rootNode, root, IsRoot: true));
+        var rootData = run.QueryRoot(root);
+        int rootNode = run.Builder.AddRoot(root, rootData);
+        run.Execute(new WorkItem(rootNode, root, IsRoot: true, rootData.StreamAllocated));
 
         var tree = run.Builder.Build(new ScanTreeInfo(
             root,
@@ -49,7 +50,7 @@ public sealed class DirectoryScanner : IVolumeScanner
         return new ScanResult(tree, run.Errors.ToArray(), sw.Elapsed);
     }
 
-    private readonly record struct WorkItem(int Node, string Path, bool IsRoot);
+    private readonly record struct WorkItem(int Node, string Path, bool IsRoot, long StreamAllocated);
 
     private sealed unsafe class Run(ScanOptions options, ScanProgress progress, CancellationToken cancellationToken)
     {
@@ -66,6 +67,29 @@ public sealed class DirectoryScanner : IVolumeScanner
         public ConcurrentQueue<ScanError> Errors { get; } = new();
 
         public int UnknownLinkCounts => Volatile.Read(ref _unknownLinkCounts);
+
+        /// <summary>Alternate streams of the scan root; its index allocation is set when it is listed.</summary>
+        public EntryData QueryRoot(string root)
+        {
+            EntryData data = default;
+            if (options.IncludeAlternateStreams)
+            {
+                var paths = new PathBuffer();
+                paths.SetDirectory(FileQueries.ToExtendedPath(root));
+                fixed (char* p = &paths.Directory)
+                {
+                    // An open error is reported by ProcessDirectory.
+                    using var handle = FileQueries.OpenForAttributes(p, followReparsePoint: true);
+                    var buffer = new byte[4096];
+                    if (!handle.IsInvalid)
+                    {
+                        AddStreams(handle, ref data, ref buffer, root, default);
+                    }
+                }
+            }
+
+            return data;
+        }
 
         public void Execute(WorkItem root)
         {
@@ -159,7 +183,7 @@ public sealed class DirectoryScanner : IVolumeScanner
                     using var attributes = FileQueries.OpenForAttributes(dir);
                     if (!attributes.IsInvalid && FileQueries.TryGetStandardInfo(attributes, out var deniedInfo, out _))
                     {
-                        Builder.SetAllocated(item.Node, deniedInfo.AllocationSize);
+                        Builder.SetAllocated(item.Node, deniedInfo.AllocationSize + item.StreamAllocated);
                     }
 
                     return;
@@ -169,7 +193,7 @@ public sealed class DirectoryScanner : IVolumeScanner
                 // handle) can report 0 here; the open handle is authoritative.
                 if (FileQueries.TryGetStandardInfo(handle, out var directoryInfo, out _))
                 {
-                    Builder.SetAllocated(item.Node, directoryInfo.AllocationSize);
+                    Builder.SetAllocated(item.Node, directoryInfo.AllocationSize + item.StreamAllocated);
                 }
 
                 listError = reader.Read(handle);
@@ -218,7 +242,7 @@ public sealed class DirectoryScanner : IVolumeScanner
 
                 string childPath = Path.Join(item.Path, reader.NameOf(e));
                 Interlocked.Increment(ref _pending);
-                _stack.Push(new WorkItem(indices[i], childPath, IsRoot: false));
+                _stack.Push(new WorkItem(indices[i], childPath, IsRoot: false, e.StreamAllocated));
                 pushed++;
             }
 
@@ -285,19 +309,7 @@ public sealed class DirectoryScanner : IVolumeScanner
 
                         if (needStreams)
                         {
-                            if (FileQueries.TryGetStreams(handle, ref streamBuffer, out var streams, out error))
-                            {
-                                e.Size += streams.AlternateSize;
-                                e.Allocated += streams.AlternateAllocated;
-                                if (streams.AlternateCount > 0)
-                                {
-                                    e.Flags |= NodeFlags.AlternateStreams;
-                                }
-                            }
-                            else
-                            {
-                                AddError(Path.Join(directoryPath, name), error, "QueryStreams");
-                            }
+                            AddStreams(handle, ref e, ref streamBuffer, directoryPath, name);
                         }
                     }
                 }
@@ -307,6 +319,23 @@ public sealed class DirectoryScanner : IVolumeScanner
             {
                 e.Flags |= NodeFlags.LinkCountUnknown;
                 Interlocked.Increment(ref _unknownLinkCounts);
+            }
+        }
+
+        private void AddStreams(Microsoft.Win32.SafeHandles.SafeFileHandle handle, ref EntryData e, ref byte[] buffer, string directoryPath, ReadOnlySpan<char> name)
+        {
+            if (!FileQueries.TryGetStreams(handle, ref buffer, out var streams, out int error))
+            {
+                AddError(Path.Join(directoryPath, name), error, "QueryStreams");
+                return;
+            }
+
+            e.Size += streams.AlternateSize;
+            e.Allocated += streams.AlternateAllocated;
+            e.StreamAllocated = streams.AlternateAllocated;
+            if (streams.AlternateCount > 0)
+            {
+                e.Flags |= NodeFlags.AlternateStreams;
             }
         }
 

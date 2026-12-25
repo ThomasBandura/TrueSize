@@ -136,6 +136,13 @@ internal static unsafe partial class Native
     // winerror.h
     public const int ERROR_CANCELLED = 1223;
 
+    // WinBase.h
+    public const uint DRIVE_REMOTE = 4;
+
+    /// <summary>fileapi.h GetDriveTypeW. Accepts drive, volume mount point and UNC share roots with a trailing backslash.</summary>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetDriveTypeW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial uint GetDriveType(string rootPathName);
+
     /// <summary>fileapi.h GetDiskFreeSpaceExW.</summary>
     [LibraryImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]

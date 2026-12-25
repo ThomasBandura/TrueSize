@@ -42,10 +42,22 @@ public sealed class ReferenceScanner : IVolumeScanner
         paths.SetDirectory(FileQueries.ToExtendedPath(root));
         fixed (char* r = &paths.Directory)
         {
-            using var rootHandle = FileQueries.OpenForAttributes(r);
+            using var rootHandle = FileQueries.OpenForAttributes(r, followReparsePoint: true);
             if (!rootHandle.IsInvalid && FileQueries.TryGetStandardInfo(rootHandle, out var rootInfo, out _))
             {
                 rootData.Allocated = rootInfo.AllocationSize;
+            }
+
+            if (!rootHandle.IsInvalid && options.IncludeAlternateStreams)
+            {
+                if (FileQueries.TryGetStreams(rootHandle, ref streamBuffer, out var rootStreams, out int streamError))
+                {
+                    AddStreams(ref rootData, rootStreams);
+                }
+                else
+                {
+                    errors.Add(new ScanError(root, streamError, "QueryStreams"));
+                }
             }
         }
 
@@ -160,12 +172,17 @@ public sealed class ReferenceScanner : IVolumeScanner
                 return;
             }
 
-            e.Size += streams.AlternateSize;
-            e.Allocated += streams.AlternateAllocated;
-            if (streams.AlternateCount > 0)
-            {
-                e.Flags |= NodeFlags.AlternateStreams;
-            }
+            AddStreams(ref e, streams);
+        }
+    }
+
+    private static void AddStreams(ref EntryData e, StreamTotals streams)
+    {
+        e.Size += streams.AlternateSize;
+        e.Allocated += streams.AlternateAllocated;
+        if (streams.AlternateCount > 0)
+        {
+            e.Flags |= NodeFlags.AlternateStreams;
         }
     }
 }
