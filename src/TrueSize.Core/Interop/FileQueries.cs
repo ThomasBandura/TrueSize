@@ -60,15 +60,18 @@ internal static unsafe class FileQueries
         }
     }
 
-    /// <summary>Opens a file or directory for attribute queries only. Never follows reparse points and never reads data.</summary>
-    public static SafeFileHandle OpenForAttributes(char* path) =>
+    /// <summary>
+    /// Opens a file or directory for attribute queries only and never reads data. Reparse points are not followed unless
+    /// requested (scan root only).
+    /// </summary>
+    public static SafeFileHandle OpenForAttributes(char* path, bool followReparsePoint = false) =>
         Native.CreateFile(
             path,
             Native.FILE_READ_ATTRIBUTES | Native.SYNCHRONIZE,
             Native.FILE_SHARE_ALL,
             0,
             Native.OPEN_EXISTING,
-            Native.FILE_FLAG_BACKUP_SEMANTICS | Native.FILE_FLAG_OPEN_REPARSE_POINT,
+            Native.FILE_FLAG_BACKUP_SEMANTICS | (followReparsePoint ? 0 : Native.FILE_FLAG_OPEN_REPARSE_POINT),
             0);
 
     public static SafeFileHandle OpenDirectoryForListing(char* path, bool followReparsePoint) =>

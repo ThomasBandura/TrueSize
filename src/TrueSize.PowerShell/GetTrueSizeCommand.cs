@@ -154,7 +154,11 @@ public sealed class GetTrueSizeCommand : PSCmdlet
 
     private string ResolvePath(string path)
     {
-        var resolved = SessionState.Path.GetResolvedProviderPathFromPSPath(path, out var provider);
+        // An existing path is taken literally: names such as "[2024] Photos" are valid but would match nothing as a wildcard.
+        string literal = SessionState.Path.GetUnresolvedProviderPathFromPSPath(path, out var provider, out _);
+        System.Collections.ObjectModel.Collection<string> resolved = provider.Name == "FileSystem" && System.IO.Path.Exists(literal)
+            ? [literal]
+            : SessionState.Path.GetResolvedProviderPathFromPSPath(path, out provider);
         if (provider.Name != "FileSystem")
         {
             ThrowTerminatingError(new ErrorRecord(

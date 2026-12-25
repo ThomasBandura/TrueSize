@@ -257,6 +257,89 @@ public sealed class ScanHelperTests(TestTrees trees, ITestOutputHelper output)
         Assert.Equal(HelperServer.ExitProtocol, helper.ExitCode);
     }
 
+    /// <summary>Issue #1: a helper that has exited (idle timeout) is replaced instead of failing the next scan.</summary>
+    [Fact]
+    public void ReuseOrStart_KeepsLiveSession_AndReplacesDeadOne()
+    {
+        var first = ScanHelperSession.ReuseOrStart(null, HelperPath, elevate: false);
+        ScanHelperSession? second = null;
+        try
+        {
+            Assert.Same(first, ScanHelperSession.ReuseOrStart(first, HelperPath, elevate: false));
+
+            using (var process = Process.GetProcessById(first.ProcessId))
+            {
+                process.Kill();
+                Assert.True(process.WaitForExit(10_000));
+            }
+
+            Assert.False(first.IsAlive);
+            second = ScanHelperSession.ReuseOrStart(first, HelperPath, elevate: false);
+            Assert.NotSame(first, second);
+            Assert.True(second.Scan(Fixture.Root, new ScanOptions()).Tree.Count > 1);
+        }
+        finally
+        {
+            first.Dispose();
+            second?.Dispose();
+        }
+    }
+
+    /// <summary>Issue #7: closing the client during a scan ends the helper cleanly, with and without Bye.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Helper_ExitsCleanly_WhenClientDisconnectsDuringScan(bool sendBye)
+    {
+        string name = HelperProtocol.NewPipeName();
+        using var helper = StartRaw(name, Environment.ProcessId);
+        using (var client = new NamedPipeClientStream(".", name, PipeDirection.InOut))
+        {
+            client.Connect(10_000);
+            HelperProtocol.Read(client);
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            HelperProtocol.Write(client, MessageType.ScanRequest, w => HelperProtocol.WriteScanRequest(w, new ScanRequestMessage(windows, new ScanOptions())));
+            Assert.Equal(MessageType.Progress, HelperProtocol.Read(client)!.Value.Type);
+            if (sendBye)
+            {
+                HelperProtocol.Write(client, MessageType.Bye, ReadOnlySpan<byte>.Empty);
+            }
+        }
+
+        Assert.True(helper.WaitForExit(15_000));
+        Assert.Equal(HelperServer.ExitOk, helper.ExitCode);
+    }
+
+    /// <summary>Issue #4: the app asks for elevation only for paths the helper accepts.</summary>
+    [Fact]
+    public void CanScan_OnlyLocalFixedDrives()
+    {
+        Assert.True(ScanHelperSession.CanScan(Path.GetTempPath()));
+        Assert.False(ScanHelperSession.CanScan(@"\\server\share\dir"));
+        Assert.False(ScanHelperSession.CanScan(@"\\?\C:\Windows"));
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType != DriveType.Fixed))
+        {
+            Assert.False(ScanHelperSession.CanScan(drive.Name), drive.Name);
+        }
+    }
+
+    [Fact]
+    public void Selector_NetworkPath_HasNoFastPath()
+    {
+        string share = @"\\localhost\" + Path.GetPathRoot(Environment.SystemDirectory)![0] + "$\\";
+        if (!Directory.Exists(share))
+        {
+            output.WriteLine($"{share} not accessible, nothing checked");
+            return;
+        }
+
+        var choice = ScannerSelector.Select(share);
+        output.WriteLine($"{share}: {choice.Volume.FileSystem}, {choice.Reason}");
+        Assert.False(choice.FastPathPossible);
+        Assert.False(choice.IsFastPath);
+        Assert.IsType<DirectoryScanner>(choice.Scanner);
+    }
+
     [ElevatedFact]
     public void Session_Elevated_UsesMftScanner_AndMatchesDirectMftScan()
     {

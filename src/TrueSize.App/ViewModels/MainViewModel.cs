@@ -82,7 +82,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanScan))]
     private async Task ScanAsync()
     {
-        string path = Path.Trim().Trim('"');
+        string path = PathInput.Normalize(Path);
         if (!Directory.Exists(path))
         {
             ShowInfo(InfoBarSeverity.Error, "Ordner nicht gefunden", path);
@@ -106,6 +106,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var (result, note) = await Task.Run(() => RunScan(path, options, elevate, progress, token));
+
+            // The mode can be changed while the scan runs; the result must match what the box shows now.
+            var mode = (HardlinkMode)HardlinkModeIndex;
+            if (result.Tree.HardlinkMode != mode)
+            {
+                result.Tree.Aggregate(mode);
+            }
+
             Rows.SetModel(new FlatTreeModel(result.Tree, SortKey));
             HasResult = true;
             UpdateSummary(result.Tree, result);
@@ -142,18 +150,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         string? note = null;
 
         // The app never runs elevated itself; the fast MFT scan runs in the helper (NTFS only, ReFS has no fast path).
-        if (elevate && choice.FastPathPossible && !choice.IsElevated)
+        // Paths the helper would reject (removable drives) must not cost a UAC prompt.
+        if (elevate && choice.FastPathPossible && !choice.IsElevated && ScanHelperSession.CanScan(path))
         {
             try
             {
-                _helper ??= ScanHelperSession.Start();
+                _helper = ScanHelperSession.ReuseOrStart(_helper);
                 return (_helper.Scan(path, options, progress, token), null);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 note = "Adminrechte wurden nicht erteilt. Es wurde ohne Adminrechte gescannt (langsamer, geschützte Ordner fehlen).";
             }
-            catch (Exception ex) when (ex is IOException or ScanHelperException or InvalidDataException or UnauthorizedAccessException or TimeoutException or FileNotFoundException)
+            catch (ScanHelperException ex)
+            {
+                // The helper refused or failed this scan but stays usable; if it ended, the next scan starts a new one.
+                note = $"Der schnelle Scan ist fehlgeschlagen ({ex.Message}). Es wurde ohne Adminrechte gescannt.";
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or TimeoutException or FileNotFoundException)
             {
                 _helper?.Dispose();
                 _helper = null;
@@ -214,12 +228,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void UpdateSummary(ScanTree tree, ScanResult? result)
     {
         var culture = CultureInfo.CurrentCulture;
-        string summary = string.Format(culture, "Belegt {0} · Größe {1} · Freigebbar {2} · {3:N0} Dateien · {4:N0} Ordner",
-            SizeFormatter.Format(tree.GetTotalAllocated(ScanTree.Root), culture),
-            SizeFormatter.Format(tree.GetTotalSize(ScanTree.Root), culture),
-            SizeFormatter.Format(tree.GetFreeable(ScanTree.Root), culture),
-            tree.GetFileCount(ScanTree.Root),
-            tree.GetDirectoryCount(ScanTree.Root));
+        string summary = TreeSummary.Format(tree, culture);
         if (result is not null)
         {
             summary += string.Format(culture, " · {0}, {1} · {2:F1} s", ScannerDisplayName(tree.Info.Scanner), tree.Info.FileSystem, result.Duration.TotalSeconds);

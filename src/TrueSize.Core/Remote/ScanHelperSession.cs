@@ -34,11 +34,34 @@ public sealed class ScanHelperSession : IDisposable
     /// <summary>True if the helper process runs elevated.</summary>
     public bool IsElevated { get; }
 
+    internal int ProcessId => _process.Id;
+
+    /// <summary>False once the helper process has ended (idle timeout, crash) or the session was disposed.</summary>
+    public bool IsAlive => !_disposed && !_process.HasExited;
+
     /// <summary>Timings of the last scan: until the result header arrived, and receiving + rebuilding the tree.</summary>
     public (TimeSpan UntilResult, TimeSpan Transfer) LastTimings { get; private set; }
 
     /// <summary>Default location: next to the calling assembly (app folder or PowerShell module folder).</summary>
     public static string DefaultHelperPath => Path.Combine(AppContext.BaseDirectory, HelperFileName);
+
+    /// <summary>True if the helper accepts this path (local fixed drives only); check before asking for elevation.</summary>
+    public static bool CanScan(string path) => HelperServer.IsOnFixedDrive(Path.GetFullPath(path));
+
+    /// <summary>
+    /// Returns <paramref name="existing"/> while its helper runs. The helper exits after an idle timeout; then the old
+    /// session is disposed and a new helper is started (new UAC prompt if elevation is needed).
+    /// </summary>
+    public static ScanHelperSession ReuseOrStart(ScanHelperSession? existing, string? helperPath = null, bool elevate = true)
+    {
+        if (existing is { IsAlive: true })
+        {
+            return existing;
+        }
+
+        existing?.Dispose();
+        return Start(helperPath, elevate);
+    }
 
     /// <summary>
     /// Starts the helper. With <paramref name="elevate"/> and a non-elevated caller, Windows shows a UAC prompt ("runas");

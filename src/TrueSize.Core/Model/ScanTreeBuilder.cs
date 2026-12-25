@@ -6,6 +6,9 @@ internal struct EntryData
     public NodeFlags Flags;
     public long Size;
     public long Allocated;
+
+    /// <summary>Part of <see cref="Allocated"/> that belongs to alternate data streams.</summary>
+    public long StreamAllocated;
     public FileId128 FileId;
 
     /// <summary>Total hard link count, 0 = unknown.</summary>

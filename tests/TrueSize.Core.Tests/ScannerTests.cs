@@ -168,6 +168,26 @@ public sealed class ScannerTests(TestTrees trees, ITestOutputHelper output)
         Assert.True(with.Info.AlternateStreamsIncluded);
     }
 
+    /// <summary>Issue #6: streams of directories and of the scan root count toward Size and Allocated.</summary>
+    [Theory]
+    [MemberData(nameof(ScannersAndFileSystems))]
+    public void AlternateStreams_OfDirectoriesAndRoot_AreCounted(string scanner, string fs)
+    {
+        if (!trees.Has(fs)) return;
+        var fixture = trees.Get(fs);
+        var without = Scan(Create(scanner), fixture, Fast);
+        var with = Scan(Create(scanner), fixture, WithStreams);
+
+        foreach (var (relative, size) in new[] { ("empty", TestTree.DirectoryStreamSize), ("", TestTree.RootStreamSize) })
+        {
+            int before = Node(without, relative), after = Node(with, relative);
+            Assert.Equal(0, without.GetSize(before));
+            Assert.Equal(size, with.GetSize(after));
+            Assert.True(with.GetAllocated(after) - without.GetAllocated(before) >= size, $"'{relative}': {without.GetAllocated(before)} -> {with.GetAllocated(after)}");
+            Assert.True(with.GetFlags(after).HasFlag(NodeFlags.AlternateStreams));
+        }
+    }
+
     [Theory]
     [MemberData(nameof(ScannersAndFileSystems))]
     public void CompressedAndWof_AllocatedSmallerThanSize(string scanner, string fs)

@@ -19,7 +19,8 @@ namespace TrueSize.Core.Tests.Fixtures;
 ///   sparse.bin                64 MiB logical, 4 KiB written
 ///   junction                  junction to dirA
 ///   symdir, symfile.bin       symbolic links (only if the privilege is available)
-///   empty\                    empty directory
+///   empty\                    empty directory + stream "dirstream" with 20_000 bytes
+///   (root itself)             stream "rootstream" with 40_000 bytes
 ///   denied\inner.bin          directory with an ACL that denies listing (only if ACL could be set)
 ///   compressed.bin            1 MiB compressible, NTFS compression (NTFS only)
 ///   wof.bin                   1 MiB compressible, compact /exe:xpress4k (if compact.exe succeeds)
@@ -32,6 +33,8 @@ public sealed class TestTree : IDisposable
     public const int ExternalSize = 30_000;
     public const int AdsMainSize = 100;
     public const int AdsStreamSize = 3_000;
+    public const int DirectoryStreamSize = 20_000;
+    public const int RootStreamSize = 40_000;
     public const long SparseSize = 64L * 1024 * 1024;
     public const int CompressibleSize = 1024 * 1024;
 
@@ -97,6 +100,10 @@ public sealed class TestTree : IDisposable
         // Alternate data stream.
         File.WriteAllBytes(P("ads.txt"), new byte[AdsMainSize]);
         File.WriteAllBytes(P("ads.txt") + ":extra", new byte[AdsStreamSize]);
+
+        // Alternate data streams on directories, including the scan root (nonresident, so they allocate clusters).
+        File.WriteAllBytes(P("empty") + ":dirstream", new byte[DirectoryStreamSize]);
+        File.WriteAllBytes(Root + ":rootstream", new byte[RootStreamSize]);
 
         CreateSparse(P("sparse.bin"));
 
